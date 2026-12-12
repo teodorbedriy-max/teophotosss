@@ -103,21 +103,18 @@ function equalize(src) {
   return out;
 }
 
-// Global inter-frame motion between consecutive gray frames.
-// Returns [{a, x, y}] per frame (index 0 = no motion), x/y in frame units, a in radians.
-export async function estimateMotion(frames, w, h, onProgress) {
-  const out = [{ a: 0, x: 0, y: 0 }];
+// Incremental global inter-frame motion estimator.
+// push(gray) returns {a, x, y} for that frame relative to the previous one (x/y in frame units, a in radians).
+export function motionEstimator(w, h) {
   const hw = w >> 1, hh = h >> 1;
-  let prev = equalize(frames[0]);
-  let prevH = half(prev, w, h);
-  let pred = [0, 0];
   const gx = 12, gy = Math.max(6, Math.round(12 * h / w));
-  const bs = Math.max(12, Math.round(w / 32)) & ~1; // full-res block size
+  const bs = Math.max(12, Math.round(Math.min(w, h) / 20)) & ~1; // full-res block size
   const hbs = bs >> 1;
-  const R = Math.max(8, Math.round(hw / 20)); // coarse radius (half res)
-  for (let i = 1; i < frames.length; i++) {
-    const cur = equalize(frames[i]);
-    const curH = half(cur, w, h);
+  const R = Math.max(8, Math.round(Math.max(hw, hh) / 20)); // coarse radius (half res)
+  let prev = null, prevH = null, pred = [0, 0];
+  return function push(frame) {
+    const cur = equalize(frame), curH = half(cur, w, h);
+    if (!prev) { prev = cur; prevH = curH; return { a: 0, x: 0, y: 0 }; }
     const pts = [];
     for (let j = 0; j < gy; j++) for (let k = 0; k < gx; k++) {
       const bx = Math.round((w - bs) * (0.06 + 0.88 * k / (gx - 1)));
@@ -127,19 +124,20 @@ export async function estimateMotion(frames, w, h, onProgress) {
       const fb = searchBlock(prev, cur, w, h, bx, by, bs, hb.dx * 2, hb.dy * 2, 2);
       if (fb.cost / (bs * bs) > 30) continue; // poor match (occlusion, motion blur)
       const [dx, dy] = subpix(prev, cur, w, h, bx, by, bs, fb.dx, fb.dy);
-      const cx = bx + bs / 2, cy = by + bs / 2;
+      const cx = bx + bs / 2 - w / 2, cy = by + bs / 2 - h / 2;
       pts.push({ x: cx, y: cy, x2: cx + dx, y2: cy + dy });
     }
-    // fit in pixel space centred on the frame
-    for (const p of pts) { p.x -= w / 2; p.y -= h / 2; p.x2 -= w / 2; p.y2 -= h / 2; }
     let m = pts.length >= 4 ? fitRigid(pts) : null;
     if (!m || m.n < 4) m = { a: 0, tx: 0, ty: 0 }; // not enough texture: assume no motion
     pred = [m.tx, m.ty];
-    out.push({ a: m.a, x: m.tx / h, y: m.ty / h });
     prev = cur; prevH = curH;
-    if (i % 20 === 0) { onProgress && onProgress(i / frames.length); await new Promise(r => setTimeout(r)); }
-  }
-  return out;
+    return { a: m.a, x: m.tx / h, y: m.ty / h };
+  };
+}
+
+export async function estimateMotion(frames, w, h) {
+  const push = motionEstimator(w, h);
+  return frames.map(f => push(f));
 }
 
 // Zero-mean normalised cross-correlation tracking of one point.

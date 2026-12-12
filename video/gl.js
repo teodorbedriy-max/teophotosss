@@ -12,7 +12,7 @@ uniform float uAsp;      // source width/height
 uniform vec2 uCC, uCS;   // crop centre & size in frame units (height = 1)
 uniform float uZoom, uAng; uniform vec2 uOff;
 uniform vec2 uTex;       // 1/source size
-uniform float uExp, uCon, uHi, uSh, uTemp, uTint, uSat, uVib, uSharp, uBlack, uFade;
+uniform float uExp, uCon, uHi, uSh, uTemp, uTint, uSat, uVib, uSharp, uBlack, uFade, uHal, uHalR, uHalT;
 uniform bool uColor;
 
 float luma(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }
@@ -24,15 +24,31 @@ void main(){
   float c = cos(uAng), s = sin(uAng);
   vec2 pp = vec2(c*q.x - s*q.y, s*q.x + c*q.y) + uOff;
   vec2 uv = vec2(pp.x/uAsp + 0.5, pp.y + 0.5);
-  vec3 col = texture(t, uv).rgb;
+  vec3 col = textureLod(t, uv, 0.).rgb;
   if (!uColor) { o = vec4(col,1.); return; }
+  // halation: blurred highlights (from the mip chain) bleed back as a warm red-orange glow
+  vec3 halo = vec3(0.);
+  if (uHal > 0.) {
+    float rpx = uHalR / uTex.y; // radius in source pixels
+    float lod = max(log2(rpx) - 1.5, 0.);
+    vec3 g = vec3(0.);
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 0.5236;
+      float rr = (i % 2 == 0) ? 1.0 : 0.55;
+      g += textureLod(t, uv + vec2(cos(a), sin(a)) * uHalR * rr * vec2(uTex.x / uTex.y, 1.), lod).rgb;
+    }
+    g = g / 12. * 0.6 + textureLod(t, uv, lod + 1.).rgb * 0.4;
+    vec3 hl = max(g - uHalT, 0.) / (1. - uHalT);
+    float h = dot(hl, vec3(0.5, 0.35, 0.15));
+    halo = h * vec3(1.0, 0.3, 0.08) * uHal * 4.0;
+  }
   if (uSharp > 0.) {
-    vec3 b = texture(t, uv+vec2(uTex.x,0.)).rgb + texture(t, uv-vec2(uTex.x,0.)).rgb
-           + texture(t, uv+vec2(0.,uTex.y)).rgb + texture(t, uv-vec2(0.,uTex.y)).rgb;
+    vec3 b = textureLod(t, uv+vec2(uTex.x,0.), 0.).rgb + textureLod(t, uv-vec2(uTex.x,0.), 0.).rgb
+           + textureLod(t, uv+vec2(0.,uTex.y), 0.).rgb + textureLod(t, uv-vec2(0.,uTex.y), 0.).rgb;
     col += (col - b*0.25) * uSharp * 1.5;
   }
   // white balance + exposure in linear light
-  vec3 lin = toLin(col);
+  vec3 lin = toLin(col) + toLin(min(halo, 1.)) ;
   lin *= vec3(1. + uTemp*0.25, 1. - uTint*0.2, 1. - uTemp*0.25) * exp2(uExp);
   col = toGam(lin);
   // shadows / highlights / blacks on luminance (keeps hue)
@@ -77,14 +93,14 @@ export class Renderer {
     const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     this.u = {};
-    for (const n of ['t', 'uAsp', 'uCC', 'uCS', 'uZoom', 'uAng', 'uOff', 'uTex', 'uExp', 'uCon', 'uHi', 'uSh', 'uTemp', 'uTint', 'uSat', 'uVib', 'uSharp', 'uBlack', 'uFade', 'uColor'])
+    for (const n of ['t', 'uAsp', 'uCC', 'uCS', 'uZoom', 'uAng', 'uOff', 'uTex', 'uExp', 'uCon', 'uHi', 'uSh', 'uTemp', 'uTint', 'uSat', 'uVib', 'uSharp', 'uBlack', 'uFade', 'uColor', 'uHal', 'uHalR', 'uHalT'])
       this.u[n] = gl.getUniformLocation(pr, n);
   }
 
@@ -95,6 +111,7 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.generateMipmap(gl.TEXTURE_2D);
     gl.uniform1i(u.t, 0);
     gl.uniform1f(u.uAsp, srcW / srcH);
     gl.uniform2f(u.uCC, geo.cc[0], geo.cc[1]);
@@ -116,6 +133,9 @@ export class Renderer {
     gl.uniform1f(u.uVib, (c.vibrance || 0) / 100 * 0.8);
     gl.uniform1f(u.uSharp, (c.sharpness || 0) / 100);
     gl.uniform1f(u.uFade, (c.fade || 0) / 100);
+    gl.uniform1f(u.uHal, (c.halation || 0) / 100);
+    gl.uniform1f(u.uHalR, (0.004 + (c.halRadius || 0) / 100 * 0.036)); // fraction of frame height
+    gl.uniform1f(u.uHalT, 0.55 + (c.halThreshold || 0) / 100 * 0.4);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }

@@ -32,6 +32,11 @@ header .sp{flex:1}
 .clip .st.ok{color:var(--ok)} .clip .st.err{color:#ff6b6b} .clip .st.busy{color:var(--acc)}
 .clip .x{position:absolute;right:4px;top:4px;padding:0 5px;border:0;background:transparent;color:var(--dim);display:none}
 .clip:hover .x{display:block}
+.clip .inc{position:absolute;right:6px;bottom:6px;display:flex}
+.clip .inc input{accent-color:var(--acc);width:16px;height:16px;margin:0;cursor:pointer}
+.clip.skip{opacity:.45}
+.clip.dropto{border-top:2px solid var(--acc)}
+#listHint{color:var(--dim);font-size:11px;padding:8px 6px}
 .drop-hint{color:var(--dim);text-align:center;padding:30px 10px;border:1px dashed var(--line);border-radius:10px;margin:6px}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #stage{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0;padding:14px;background:#0a0a0b}
@@ -82,6 +87,7 @@ kbd{background:#26262b;border:1px solid #3a3a42;border-radius:4px;padding:0 4px;
     <input id="fileIn" type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
     <div class="sp"></div>
     <span id="hdrInfo" class="note"></span>
+    <button id="montageBtn" disabled title="Склеїти вибрані фрагменти (з галочкою) в одне відео в порядку списку">Склеїти в одне</button>
     <button id="exportAll" class="primary" disabled>Експортувати все</button>
   </header>
 
