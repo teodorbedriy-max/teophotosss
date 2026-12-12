@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Teo Video Lab</title>
+<style>
+:root{--bg:#0e0e0f;--panel:#17171a;--line:#2a2a2f;--text:#ececec;--dim:#8d8d96;--acc:#ff4f1a;--ok:#3ecf8e}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+button{font:inherit;color:var(--text);background:#232328;border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer}
+button:hover{border-color:#44444c}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.on{background:#fff;color:#000;border-color:#fff}
+button:disabled{opacity:.4;cursor:default}
+select,input[type=number]{font:inherit;color:var(--text);background:#232328;border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+.app{display:grid;grid-template-columns:230px 1fr 300px;grid-template-rows:48px 1fr;height:100vh}
+header{grid-column:1/4;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+header .logo{font-weight:800;letter-spacing:.02em}
+header .logo span{color:var(--acc)}
+header .sp{flex:1}
+#clips{border-right:1px solid var(--line);overflow:auto;padding:8px}
+.clip{display:flex;gap:8px;padding:6px;border-radius:8px;cursor:pointer;align-items:center;border:1px solid transparent;position:relative}
+.clip:hover{background:#1c1c20}
+.clip.sel{background:#202026;border-color:#3a3a42}
+.clip img,.clip .ph{width:54px;height:54px;object-fit:cover;border-radius:5px;background:#222;flex:none}
+.clip .meta{min-width:0;flex:1}
+.clip .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.clip .sub{color:var(--dim);font-size:11px}
+.clip .st{font-size:11px}
+.clip .st.ok{color:var(--ok)} .clip .st.err{color:#ff6b6b} .clip .st.busy{color:var(--acc)}
+.clip .x{position:absolute;right:4px;top:4px;padding:0 5px;border:0;background:transparent;color:var(--dim);display:none}
+.clip:hover .x{display:block}
+.drop-hint{color:var(--dim);text-align:center;padding:30px 10px;border:1px dashed var(--line);border-radius:10px;margin:6px}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0;padding:14px;background:#0a0a0b}
+#stageInner{position:relative;max-width:100%;max-height:100%}
+#view{display:block;max-width:100%;max-height:calc(100vh - 200px);background:#000}
+#overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+#stage.pick #overlay,#stage.crop #overlay{pointer-events:auto;cursor:crosshair}
+#stage.crop #overlay{cursor:move}
+#empty{color:var(--dim);text-align:center;font-size:15px}
+#empty b{color:var(--text)}
+#badge{position:absolute;left:14px;top:14px;background:rgba(0,0,0,.7);padding:4px 8px;border-radius:6px;font-size:12px;display:none}
+.transport{border-top:1px solid var(--line);padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.time{font-variant-numeric:tabular-nums;color:var(--dim);min-width:120px}
+#tl{position:relative;height:34px;background:#1a1a1e;border-radius:6px;cursor:pointer;user-select:none;overflow:hidden}
+#tlThumbs{position:absolute;inset:0;display:flex;opacity:.55}
+#tlThumbs img{height:100%;flex:1;object-fit:cover;min-width:0}
+#tlRange{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:6px;box-shadow:0 0 0 9999px rgba(0,0,0,.6)}
+.hnd{position:absolute;top:0;bottom:0;width:12px;background:var(--acc);cursor:ew-resize}
+#hIn{left:-2px;border-radius:5px 0 0 5px} #hOut{right:-2px;border-radius:0 5px 5px 0}
+#tlHead{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;pointer-events:none}
+aside{border-left:1px solid var(--line);overflow:auto;padding:4px 12px 20px}
+section{border-bottom:1px solid var(--line);padding:12px 0}
+section h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);display:flex;align-items:center;gap:6px}
+section h3 .sp{flex:1}
+section h3 button{text-transform:none;letter-spacing:0;padding:2px 7px;font-size:11px}
+.sl{display:grid;grid-template-columns:92px 1fr 34px;align-items:center;gap:6px;margin:3px 0}
+.sl label{color:#c8c8cf}
+.sl output{text-align:right;color:var(--dim);font-variant-numeric:tabular-nums;font-size:12px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{padding:4px 8px;font-size:12px}
+.chk{display:flex;align-items:center;gap:6px;margin:6px 0;color:#c8c8cf}
+.note{color:var(--dim);font-size:11.5px;margin:6px 0}
+.prog{height:4px;background:#26262b;border-radius:3px;overflow:hidden;margin-top:6px;display:none}
+.prog>div{height:100%;width:0;background:var(--acc)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#26262b;border:1px solid #3a3a42;padding:8px 14px;border-radius:8px;display:none;z-index:9;max-width:80vw}
+#dropCover{position:fixed;inset:0;background:rgba(255,79,26,.12);border:3px dashed var(--acc);display:none;align-items:center;justify-content:center;font-size:22px;font-weight:700;z-index:8}
+kbd{background:#26262b;border:1px solid #3a3a42;border-radius:4px;padding:0 4px;font-size:11px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">TEO <span>VIDEO</span> LAB</div>
+    <button id="addBtn">+ Додати відео</button>
+    <input id="fileIn" type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+    <div class="sp"></div>
+    <span id="hdrInfo" class="note"></span>
+    <button id="exportAll" class="primary" disabled>Експортувати все</button>
+  </header>
+
+  <div id="clips"><div class="drop-hint">Перетягни сюди відео<br>(можна багато одразу)</div></div>
+
+  <main>
+    <div id="stage">
+      <div id="empty"><b>Перетягни відео у вікно</b><br>або натисни «+ Додати відео»</div>
+      <div id="stageInner" class="hidden">
+        <canvas id="view"></canvas>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div id="badge"></div>
+    </div>
+    <div class="transport">
+      <div id="tl"><div id="tlThumbs"></div><div id="tlRange"><div class="hnd" id="hIn"></div><div class="hnd" id="hOut"></div></div><div id="tlHead"></div></div>
+      <div class="row">
+        <button id="playBtn" title="Пробіл">▶︎</button>
+        <button id="prevF" title="←">‹</button><button id="nextF" title="→">›</button>
+        <span class="time" id="timeLbl">0:00.00</span>
+        <button id="setIn" title="I">[ Початок тут</button>
+        <button id="setOut" title="O">Кінець тут ]</button>
+        <button id="resetTrim">Без обрізки</button>
+        <span class="note" id="trimLbl"></span>
+        <div style="flex:1"></div>
+        <button id="beforeBtn" title="Тримай \ щоб побачити оригінал">До / після</button>
+      </div>
+    </div>
+  </main>
+
+  <aside id="panel">
+    <section>
+      <h3>Колір <span class="sp"></span><button id="colorReset">Скинути</button></h3>
+      <div id="colorSliders"></div>
+      <label class="chk"><input type="checkbox" id="colorAll" checked> Однаково для всіх відео</label>
+      <div class="row"><button id="presetSave">Зберегти пресет</button><select id="presetSel"><option value="">Пресети…</option></select></div>
+    </section>
+
+    <section>
+      <h3>Кадрування</h3>
+      <div class="seg" id="aspectSeg"></div>
+      <div class="sl"><label>Масштаб</label><input type="range" id="cropScale" min="40" max="100" value="100"><output id="cropScaleO">100%</output></div>
+      <div class="row"><button id="cropEdit">Рухати кадр</button><button id="cropAll">Формат для всіх</button></div>
+      <div class="note" id="cropInfo"></div>
+    </section>
+
+    <section>
+      <h3>Стабілізація</h3>
+      <div class="seg" id="stabSeg"></div>
+      <div id="stabOpts">
+        <div class="sl" id="strRow"><label>Сила</label><input type="range" id="stabStr" min="1" max="100" value="50"><output id="stabStrO">50</output></div>
+        <div class="sl"><label>Макс. зум</label><input type="range" id="stabZoom" min="100" max="160" value="120"><output id="stabZoomO">120%</output></div>
+        <div id="trackOpts">
+          <div class="row"><button id="pickBtn">🎯 Вибрати точку</button><span class="note" id="trackInfo"></span></div>
+          <div class="seg" id="trackModeSeg" style="margin-top:6px"></div>
+        </div>
+        <div class="row" style="margin-top:6px"><button id="analyzeBtn">Аналізувати</button><button id="stabAll">Режим для всіх</button></div>
+        <div class="prog" id="anProg"><div></div></div>
+        <div class="note" id="stabInfo"></div>
+      </div>
+    </section>
+
+    <section>
+      <h3>Експорт</h3>
+      <div class="sl"><label>Кодек</label><select id="codecSel" style="grid-column:2/4"><option value="avc">H.264 (працює всюди)</option><option value="hevc">HEVC / H.265 (менший файл)</option></select></div>
+      <div class="sl"><label>Якість</label><select id="qualSel" style="grid-column:2/4"><option value="max">Максимальна</option><option value="high">Висока (менший файл)</option></select></div>
+      <label class="chk"><input type="checkbox" id="keepAudio" checked> Зберегти звук</label>
+      <button id="exportOne" class="primary" style="width:100%" disabled>Експортувати це відео</button>
+      <div class="prog" id="exProg"><div></div></div>
+      <div class="note" id="exInfo"></div>
+      <div class="note">Клавіші: <kbd>Пробіл</kbd> плей, <kbd>I</kbd>/<kbd>O</kbd> початок/кінець, <kbd>←</kbd><kbd>→</kbd> кадр, <kbd>\</kbd> оригінал.</div>
+    </section>
+  </aside>
+</div>
+<div id="dropCover">Кидай відео сюди</div>
+<div id="toast"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
