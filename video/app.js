@@ -1,9 +1,9 @@
 import {
   Input, ALL_FORMATS, BlobSource, CanvasSink, Output, Mp4OutputFormat, BufferTarget, StreamTarget,
-  Conversion, Quality, canEncodeVideo,
+  Conversion, Quality, canEncodeVideo, canEncodeAudio, CanvasSource, AudioBufferSource, AudioBufferSink,
 } from './mediabunny.min.mjs';
 import { Renderer } from './gl.js';
-import { estimateMotion, trackPoint, gaussSmooth } from './stab.js';
+import { gaussSmooth } from './stab.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -16,6 +16,7 @@ const COLOR = [
   ['temperature', 'Температура', -100, 100], ['tint', 'Відтінок', -100, 100],
   ['vibrance', 'Соковитість', -100, 100], ['saturation', 'Насиченість', -100, 100],
   ['sharpness', 'Різкість', 0, 100], ['fade', 'Вицвітання', 0, 100],
+  ['halation', 'Halation', 0, 100], ['halRadius', '· радіус', 0, 100], ['halThreshold', '· поріг', 0, 100],
 ];
 const defColor = () => Object.fromEntries(COLOR.map(k => [k[0], 0]));
 const ASPECTS = [['orig', 'Оригінал', null], ['9:16', '9:16', 9 / 16], ['4:5', '4:5', 4 / 5], ['1:1', '1:1', 1], ['16:9', '16:9', 16 / 9]];
@@ -75,22 +76,43 @@ async function openClip(c) {
   c.thumb = wc ? wc.canvas.toDataURL('image/jpeg', 0.7) : '';
 }
 
+let dragClip = null;
+function updateMontageBtn() {
+  const n = S.clips.filter(c => c.track && !c.skip).length;
+  $('montageBtn').disabled = n < 2 || S.busy;
+  $('montageBtn').textContent = n >= 2 ? `Склеїти в одне (${n})` : 'Склеїти в одне';
+}
 function renderList() {
+  updateMontageBtn();
   const box = $('clips');
   if (!S.clips.length) { box.innerHTML = '<div class="drop-hint">Перетягни сюди відео<br>(можна багато одразу)</div>'; return; }
   box.innerHTML = '';
   for (const c of S.clips) {
     const d = document.createElement('div');
-    d.className = 'clip' + (S.sel === c ? ' sel' : '');
+    d.className = 'clip' + (S.sel === c ? ' sel' : '') + (c.skip ? ' skip' : '');
+    d.draggable = true;
+    d.ondragstart = (e) => { dragClip = c; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-clip', String(c.id)); };
+    d.ondragover = (e) => { if (dragClip) { e.preventDefault(); d.classList.add('dropto'); } };
+    d.ondragleave = () => d.classList.remove('dropto');
+    d.ondrop = (e) => {
+      if (!dragClip) return; e.preventDefault(); e.stopPropagation();
+      const from = S.clips.indexOf(dragClip); S.clips.splice(from, 1);
+      S.clips.splice(S.clips.indexOf(c) + (from <= S.clips.indexOf(c) ? 1 : 0), 0, dragClip);
+      dragClip = null; renderList();
+    };
+    d.ondragend = () => { dragClip = null; };
     const dur = c.trim ? c.trim.out - c.trim.in : 0;
     d.innerHTML = `${c.thumb ? `<img src="${c.thumb}">` : '<div class="ph"></div>'}
       <div class="meta"><div class="name"></div>
       <div class="sub">${c.w ? `${c.w}×${c.h} · ${Math.round(c.fps)} fps · ${fmt(dur)}` : ''}</div>
-      <div class="st ${c.stCls || ''}">${c.st || ''}</div></div><button class="x" title="Прибрати">✕</button>`;
+      <div class="st ${c.stCls || ''}">${c.st || ''}</div></div><button class="x" title="Прибрати">✕</button>
+      <label class="inc" title="Брати в спільне відео"><input type="checkbox" ${c.skip ? '' : 'checked'}></label>`;
+    d.querySelector('.inc input').onchange = (e) => { c.skip = !e.target.checked; d.classList.toggle('skip', c.skip); updateMontageBtn(); };
     d.querySelector('.name').textContent = c.name;
-    d.onclick = (e) => { if (e.target.classList.contains('x')) return removeClip(c); if (c.track) select(c); };
+    d.onclick = (e) => { if (e.target.closest('.inc')) return; if (e.target.classList.contains('x')) return removeClip(c); if (c.track) select(c); };
     box.appendChild(d);
   }
+  if (S.clips.length > 1) box.insertAdjacentHTML('beforeend', '<div id="listHint">Галочка — брати фрагмент у спільне відео. Перетягуй відео, щоб змінити порядок.</div>');
 }
 
 function setStatus(c, txt, cls = 'busy') {
@@ -115,7 +137,7 @@ function showEmpty() {
 async function select(c) {
   stop();
   // free memory of the previous clip's analysis frames (motion & track path are kept)
-  if (S.sel && S.sel !== c && S.sel.an) S.sel.an.frames = null;
+  if (S.sel && S.sel !== c) freeAnalysis(S.sel);
   S.sel = c; S.mode = null;
   $('empty').classList.add('hidden'); $('stageInner').classList.remove('hidden');
   $('exportOne').disabled = false;
@@ -126,10 +148,10 @@ async function select(c) {
 
 /* ---------------- geometry ---------------- */
 
-function cropRect(c, full) {
+function cropRect(c, full, aspOverride) {
   const A = c.w / c.h;
   if (full) return { cc: [0, 0], cs: [A, 1] };
-  const asp = (ASPECTS.find(a => a[0] === c.crop.aspect) || ASPECTS[0])[2] ?? A;
+  const asp = aspOverride || ((ASPECTS.find(a => a[0] === c.crop.aspect) || ASPECTS[0])[2] ?? A);
   let cw, ch;
   if (asp > A) { cw = A; ch = A / asp; } else { ch = 1; cw = asp; }
   cw *= c.crop.scale; ch *= c.crop.scale;
@@ -151,7 +173,7 @@ function idxAt(times, t) {
 }
 
 function geoAt(c, t, opts = {}) {
-  const g = { ...cropRect(c, opts.full), zoom: 1, a: 0, ox: 0, oy: 0 };
+  const g = { ...cropRect(c, opts.full, opts.aspect), zoom: 1, a: 0, ox: 0, oy: 0 };
   if (opts.full || opts.raw || !c.xf || c.stab.mode === 'off') return g;
   const x = c.xf, k = clamp(idxAt(c.an.times, t) - x.i0, 0, x.a.length - 1);
   g.zoom = x.zoom; g.a = x.a[k]; g.ox = x.ox[k]; g.oy = x.oy[k];
@@ -160,26 +182,45 @@ function geoAt(c, t, opts = {}) {
 
 /* ---------------- stabilization ---------------- */
 
-async function analyze(c, prog) {
-  if (c.an && c.an.frames) return c.an;
+// Heavy maths runs in a worker; the main thread only decodes small grey frames and hands them over.
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+let rid = 0; const pending = new Map();
+worker.onmessage = (e) => {
+  const p = pending.get(e.data.rid); if (!p) return; pending.delete(e.data.rid);
+  e.data.error ? p.rej(new Error(e.data.error)) : p.res(e.data);
+};
+const wcall = (msg, transfer = []) => new Promise((res, rej) => { const id = ++rid; pending.set(id, { res, rej }); worker.postMessage({ ...msg, rid: id, ack: msg.op === 'frame' ? id : undefined }, transfer); });
+
+async function analyze(c, { motion, keep }, prog) {
   const nEst = Math.ceil((c.end - c.start) * c.fps) + 10;
-  let aw = Math.floor(Math.sqrt(260e6 / nEst * c.w / c.h));
-  aw = clamp(aw, 160, 480) & ~1;
-  const ah = Math.round(aw * c.h / c.w) & ~1;
-  const sink = new CanvasSink(c.track, { width: aw, height: ah, fit: 'fill', poolSize: 2 });
-  const times = [], frames = [];
+  const r = Math.min(c.w, c.h) / Math.max(c.w, c.h);
+  // small analysis frames: <= 400 px on the long side, and <= ~120 MB if frames must be kept for tracking
+  let long = keep ? Math.floor(Math.sqrt(120e6 / (nEst * r))) : 400;
+  long = clamp(long, 160, 400);
+  let aw = c.w >= c.h ? long : Math.round(long * r), ah = c.w >= c.h ? Math.round(long * r) : long;
+  aw &= ~1; ah &= ~1;
+  const sink = new CanvasSink(c.track, { width: aw, height: ah, fit: 'fill', poolSize: 1 });
+  worker.postMessage({ op: 'begin', id: c.id, w: aw, h: ah, motion, keep });
+  const times = [];
   let n = 0;
   for await (const wc of sink.canvases()) {
     const ctx = wc.canvas.getContext('2d', { willReadFrequently: true });
     const d = ctx.getImageData(0, 0, aw, ah).data;
     const g = new Uint8Array(aw * ah);
     for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
-    times.push(wc.timestamp); frames.push(g);
-    if (++n % 10 === 0) prog && prog(0.5 * n / nEst);
+    times.push(wc.timestamp);
+    n++;
+    if (n % 6 === 0) { await wcall({ op: 'frame', id: c.id, buf: g.buffer }, [g.buffer]); prog && prog(Math.min(0.99, n / nEst)); await sleep(0); }
+    else worker.postMessage({ op: 'frame', id: c.id, buf: g.buffer }, [g.buffer]);
   }
+  const res = await wcall({ op: 'end', id: c.id });
   const old = c.an;
-  c.an = { times, frames, aw, ah, motion: old?.motion || null, path: old?.path || null };
+  c.an = { times, aw, ah, motion: res.motion || old?.motion || null, path: old && old.aw === aw ? old.path : null, kept: keep };
   return c.an;
+}
+
+function freeAnalysis(c) {
+  if (c?.an?.kept) { worker.postMessage({ op: 'free', id: c.id }); c.an.kept = false; }
 }
 
 async function ensureStab(c, prog = () => {}) {
@@ -188,13 +229,11 @@ async function ensureStab(c, prog = () => {}) {
   if (m === 'track' && !c.pick) { c.xf = null; return; }
   const needMotion = (m === 'smooth' || m === 'tripod') && !c.an?.motion;
   const needPath = m === 'track' && !c.an?.path;
-  if (needMotion || needPath) {
-    const an = await analyze(c, prog);
-    if (needMotion) an.motion = await estimateMotion(an.frames, an.aw, an.ah, p => prog(0.5 + 0.5 * p));
-    if (needPath) {
-      const i0 = idxAt(an.times, c.pick.t);
-      an.path = await trackPoint(an.frames, an.aw, an.ah, i0, c.pick.x * an.ah + an.aw / 2, c.pick.y * an.ah + an.ah / 2, p => prog(0.5 + 0.5 * p));
-    }
+  if (needMotion || (needPath && !c.an?.kept)) await analyze(c, { motion: needMotion, keep: needPath }, prog);
+  if (needPath) {
+    const an = c.an, i0 = idxAt(an.times, c.pick.t);
+    const res = await wcall({ op: 'track', id: c.id, i0, x: c.pick.x * an.ah + an.aw / 2, y: c.pick.y * an.ah + an.ah / 2 });
+    an.path = res.path;
   }
   computeXf(c);
 }
@@ -269,9 +308,15 @@ let drawTok = 0, lastFrame = null;
 async function seek(t) {
   const c = S.sel; if (!c) return;
   const tok = ++drawTok;
-  const wc = await c.pv.getCanvas(Math.max(t, c.start));
+  let wc;
+  try { wc = await c.pv.getCanvas(Math.max(t, c.start)); }
+  catch (e) { console.warn('preview decoder reset', e); resetPreview(c); try { wc = await c.pv.getCanvas(Math.max(t, c.start)); } catch { return; } }
   if (tok !== drawTok || !wc) return;
   draw(wc.canvas, wc.timestamp);
+}
+
+function resetPreview(c) {
+  c.pv = new CanvasSink(c.track, { width: c.pw, height: c.ph, fit: 'fill', poolSize: 3 });
 }
 
 function draw(src, ts) {
@@ -336,7 +381,7 @@ async function play() {
       if (tok !== S.playTok) break;
       S.t = wc.timestamp; drawTok++; draw(wc.canvas, wc.timestamp);
     }
-  } catch (e) { console.error(e); }
+  } catch (e) { console.warn('playback decoder reset', e); resetPreview(c); }
   if (tok === S.playTok) stop();
 }
 function stop() { S.playTok++; S.playing = false; $('playBtn').textContent = '▶︎'; }
@@ -573,6 +618,109 @@ async function runExport(list) {
   toast(`Готово: ${ok} з ${list.length}`);
 }
 
+/* ---------------- montage: join trimmed clips into one video ---------------- */
+
+const AUDIO_RATE = 48000;
+
+async function clipAudio(c, dur) {
+  // One stereo 48 kHz AudioBuffer covering exactly the trimmed range (silence where there is no audio).
+  const len = Math.max(1, Math.round(dur * AUDIO_RATE));
+  const out = new AudioBuffer({ length: len, numberOfChannels: 2, sampleRate: AUDIO_RATE });
+  if (!$('keepAudio').checked) return out;
+  const at = await c.input.getPrimaryAudioTrack();
+  if (!at || !(await at.canDecode())) return out;
+  const parts = [];
+  for await (const wb of new AudioBufferSink(at).buffers(c.trim.in, c.trim.out)) parts.push(wb);
+  if (!parts.length) return out;
+  const sr = parts[0].buffer.sampleRate;
+  // assemble at source rate, then resample if needed
+  const srcLen = Math.max(1, Math.round(dur * sr));
+  const ch = [new Float32Array(srcLen), new Float32Array(srcLen)];
+  for (const { buffer: b, timestamp } of parts) {
+    const off = Math.round((timestamp - c.trim.in) * sr);
+    for (let k = 0; k < 2; k++) {
+      const src = b.getChannelData(Math.min(k, b.numberOfChannels - 1));
+      for (let i = 0; i < src.length; i++) { const j = off + i; if (j >= 0 && j < srcLen) ch[k][j] = src[i]; }
+    }
+  }
+  if (sr === AUDIO_RATE) { out.copyToChannel(ch[0], 0); out.copyToChannel(ch[1], 1); return out; }
+  const tmp = new AudioBuffer({ length: srcLen, numberOfChannels: 2, sampleRate: sr });
+  tmp.copyToChannel(ch[0], 0); tmp.copyToChannel(ch[1], 1);
+  const oac = new OfflineAudioContext(2, len, AUDIO_RATE);
+  const node = oac.createBufferSource(); node.buffer = tmp; node.connect(oac.destination); node.start();
+  return await oac.startRendering();
+}
+
+async function runMontage() {
+  const list = S.clips.filter(c => c.track && !c.skip);
+  if (list.length < 2 || S.busy) return;
+  stop();
+  let dir = null;
+  try { dir = await getDir(); } catch { return; }
+  S.busy = true; $('exportOne').disabled = $('exportAll').disabled = true; updateMontageBtn();
+  const bar = $('exProg').firstElementChild; $('exProg').style.display = 'block';
+  const total = list.reduce((a, c) => a + (c.trim.out - c.trim.in), 0);
+  let writable = null;
+  try {
+    // stabilization analysis first, so the encoding pass is uninterrupted
+    for (const c of list) if (c.stab.mode !== 'off' && !(c.stab.mode === 'track' && !c.pick)) {
+      await ensureStab(c, p => setStatus(c, `Аналіз ${Math.round(p * 100)}%`)); setStatus(c, '', '');
+    }
+    const first = list[0];
+    const [W, H] = outSize(first);
+    const fps = Math.max(...list.map(c => c.fps));
+    let codec = $('codecSel').value;
+    const fake = { ...first, fps };
+    let bitrate = bitrateFor(fake, W, H, codec);
+    if (!(await canEncodeVideo(codec, { width: W, height: H, bitrate })) && codec !== 'avc') { codec = 'avc'; bitrate = bitrateFor(fake, W, H, codec); }
+    const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+    const name = `montage_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.mp4`;
+    let target;
+    if (dir) { writable = await (await dir.getFileHandle(name, { create: true })).createWritable(); target = new StreamTarget(writable, { chunked: true }); }
+    else target = new BufferTarget();
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: dir ? false : 'in-memory' }), target });
+    const oc = new OffscreenCanvas(W, H), r = new Renderer(oc);
+    const vsrc = new CanvasSource(oc, { codec, quality: new Quality({ bitrate }), keyFrameInterval: 1 });
+    output.addVideoTrack(vsrc, { frameRate: Math.round(fps) });
+    const acodec = (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: AUDIO_RATE, bitrate: 256000 })) ? 'aac' : 'opus';
+    const asrc = new AudioBufferSource({ codec: acodec, quality: new Quality({ bitrate: acodec === 'aac' ? 256000 : 192000 }) });
+    output.addAudioTrack(asrc);
+    await output.start();
+    let offset = 0, done = 0;
+    for (const c of list) {
+      const dur = c.trim.out - c.trim.in;
+      setStatus(c, 'Склеюю…');
+      await asrc.add(await clipAudio(c, dur));
+      const sink = new CanvasSink(c.track, { poolSize: 2 });
+      const color = { ...c.color };
+      let lastT = -1;
+      for await (const wc of sink.canvases(c.trim.in, c.trim.out)) {
+        const t0 = Math.max(wc.timestamp, c.trim.in) - c.trim.in;
+        const t1 = Math.min(wc.timestamp + wc.duration, c.trim.out) - c.trim.in;
+        if (t1 <= t0 + 1e-6 || t0 <= lastT) continue;
+        lastT = t0;
+        r.render(wc.canvas, wc.canvas.width, wc.canvas.height, geoAt(c, wc.timestamp, { aspect: W / H }), color);
+        await vsrc.add(offset + t0, t1 - t0);
+        const p = (done + t1) / total; bar.style.width = (p * 100).toFixed(1) + '%';
+      }
+      offset += dur; done += dur;
+      setStatus(c, '✓ у спільному відео', 'ok');
+    }
+    await output.finalize();
+    if (!dir) {
+      const url = URL.createObjectURL(new Blob([target.buffer], { type: 'video/mp4' }));
+      const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    $('exInfo').textContent = `Спільне відео: ${name} · ${list.length} фрагментів · ${fmt(total)} · ${W}×${H}` + (dir ? ` · папка «${dir.name}»` : '');
+    toast('Спільне відео готове');
+  } catch (e) {
+    console.error(e); try { await writable?.abort(); } catch {}
+    toast('Помилка склейки: ' + e.message); $('exInfo').textContent = 'Помилка склейки: ' + e.message;
+  }
+  S.busy = false; $('exportOne').disabled = !S.sel; $('exportAll').disabled = false; $('exProg').style.display = 'none'; updateMontageBtn();
+}
+
 /* ---------------- events ---------------- */
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 4000); }
@@ -642,7 +790,8 @@ overlay.addEventListener('pointermove', (e) => {
 overlay.addEventListener('pointerup', () => { if (cropDrag) { cropDrag = null; computeXf(S.sel); syncPanel(); } });
 
 $('exportOne').onclick = () => S.sel && runExport([S.sel]);
-$('exportAll').onclick = () => runExport(S.clips.filter(c => c.track));
+$('exportAll').onclick = () => runExport(S.clips.filter(c => c.track && !c.skip));
+$('montageBtn').onclick = runMontage;
 
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.target.tagName === 'SELECT') return;
@@ -664,5 +813,8 @@ $('keepAudio').checked = LS.get('audio', true); $('keepAudio').onchange = () => 
 if (!window.VideoEncoder || !window.VideoDecoder) {
   $('empty').innerHTML = '<b>Цей браузер не підтримує обробку відео.</b><br>Відкрий у Google Chrome або свіжому Safari.';
 }
+if (/^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent)) {
+  $('hdrInfo').innerHTML = '⚠️ У Safari працює повільніше. Краще відкрий у <b>Google Chrome</b>.';
+}
 buildPanel(); syncPanel();
-window.__tvl = { S, addFiles, exportClip, ensureStab, computeXf }; // for debugging / tests
+window.__tvl = { S, addFiles, runMontage, exportClip, ensureStab, computeXf }; // for debugging / tests
