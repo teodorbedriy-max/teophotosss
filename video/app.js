@@ -68,9 +68,9 @@ async function openClip(c) {
   c.fps = isFinite(st.averagePacketRate) ? st.averagePacketRate : 30;
   c.srcBitrate = isFinite(st.averageBitrate) ? st.averageBitrate : 0;
   c.trim = { in: c.start, out: c.end };
-  const long = Math.max(c.w, c.h), k = Math.min(1, 1280 / long);
-  c.pw = Math.round(c.w * k / 2) * 2; c.ph = Math.round(c.h * k / 2) * 2;
-  c.pv = new CanvasSink(c.track, { width: c.pw, height: c.ph, fit: 'fill', poolSize: 3 });
+  setPreviewSize(c);
+  c.pv = new CanvasSink(viewTrack(c), { width: c.pw, height: c.ph, fit: 'fill', poolSize: 3 });
+  queueProxy(c);
   const th = new CanvasSink(c.track, { width: 108, height: 108, fit: 'cover' });
   const wc = await th.getCanvas(c.start + (c.end - c.start) * 0.15);
   c.thumb = wc ? wc.canvas.toDataURL('image/jpeg', 0.7) : '';
@@ -139,6 +139,7 @@ async function select(c) {
   // free memory of the previous clip's analysis frames (motion & track path are kept)
   if (S.sel && S.sel !== c) freeAnalysis(S.sel);
   S.sel = c; S.mode = null;
+  queueProxy(c, true);
   $('empty').classList.add('hidden'); $('stageInner').classList.remove('hidden');
   $('exportOne').disabled = false;
   renderList(); syncPanel(); buildThumbs(c);
@@ -199,7 +200,7 @@ async function analyze(c, { motion, keep }, prog) {
   long = clamp(long, 160, 400);
   let aw = c.w >= c.h ? long : Math.round(long * r), ah = c.w >= c.h ? Math.round(long * r) : long;
   aw &= ~1; ah &= ~1;
-  const sink = new CanvasSink(c.track, { width: aw, height: ah, fit: 'fill', poolSize: 1 });
+  const sink = new CanvasSink(viewTrack(c), { width: aw, height: ah, fit: 'fill', poolSize: 1 });
   worker.postMessage({ op: 'begin', id: c.id, w: aw, h: ah, motion, keep });
   const times = [];
   let n = 0;
@@ -316,7 +317,62 @@ async function seek(t) {
 }
 
 function resetPreview(c) {
-  c.pv = new CanvasSink(c.track, { width: c.pw, height: c.ph, fit: 'fill', poolSize: 3 });
+  setPreviewSize(c);
+  c.pv = new CanvasSink(viewTrack(c), { width: c.pw, height: c.ph, fit: 'fill', poolSize: 3 });
+}
+
+/* ---------------- preview proxies ----------------
+   Decoding 4K60 HEVC for every preview frame is what makes the page lag. Each clip gets a small
+   H.264 copy (proxy) in memory; preview, scrubbing and stabilization analysis read the proxy,
+   export always reads the original file. */
+
+const pvq = () => $('pvqSel').value; // '360' | '540' | '720' | 'orig'
+function setPreviewSize(c) {
+  const q = pvq();
+  const short = q === 'orig' ? Math.min(1080, Math.min(c.w, c.h)) : Math.min(+q, Math.min(c.w, c.h));
+  const k = short / Math.min(c.w, c.h);
+  c.pw = Math.round(c.w * k / 2) * 2; c.ph = Math.round(c.h * k / 2) * 2;
+}
+function viewTrack(c) { return pvq() !== 'orig' && c.proxy && c.proxy.q === pvq() ? c.proxy.track : c.track; }
+
+const proxyQueue = [];
+let proxyBusy = false;
+function queueProxy(c, front) {
+  if (pvq() === 'orig' || (c.proxy && c.proxy.q === pvq())) return;
+  const i = proxyQueue.indexOf(c); if (i >= 0) proxyQueue.splice(i, 1);
+  front ? proxyQueue.unshift(c) : proxyQueue.push(c);
+  pumpProxies();
+}
+async function pumpProxies() {
+  if (proxyBusy) return;
+  proxyBusy = true;
+  while (proxyQueue.length) {
+    while (S.busy) await sleep(1000); // don't compete with an export
+    const c = proxyQueue.shift();
+    if (!S.clips.includes(c) || pvq() === 'orig' || (c.proxy && c.proxy.q === pvq())) continue;
+    try { await makeProxy(c, pvq()); } catch (e) { console.warn('proxy failed', c.name, e); setStatus(c, '', ''); }
+  }
+  proxyBusy = false;
+}
+async function makeProxy(c, q) {
+  const short = Math.min(+q, Math.min(c.w, c.h));
+  const k = short / Math.min(c.w, c.h);
+  const W = Math.round(c.w * k / 2) * 2, H = Math.round(c.h * k / 2) * 2;
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+  const conv = await Conversion.init({
+    input: new Input({ source: new BlobSource(c.file), formats: ALL_FORMATS }), output,
+    video: { width: W, height: H, fit: 'fill', allowTransformationMetadata: false, codec: 'avc', forceTranscode: true,
+      quality: new Quality({ bitrate: Math.round(W * H * Math.min(c.fps, 60) * 0.12) }), keyFrameInterval: 0.5 },
+    audio: { discard: true },
+  });
+  conv.onProgress = (p) => setStatus(c, `Готую швидкий перегляд ${Math.round(p * 100)}%`);
+  await conv.execute();
+  const input = new Input({ source: new BlobSource(new Blob([target.buffer], { type: 'video/mp4' })), formats: ALL_FORMATS });
+  const track = await input.getPrimaryVideoTrack();
+  c.proxy = { q, input, track };
+  setStatus(c, '', '');
+  if (S.sel === c && !S.playing) { resetPreview(c); seek(S.t); }
 }
 
 function draw(src, ts) {
@@ -807,6 +863,12 @@ addEventListener('keyup', (e) => { if (e.key === '\\' || e.key === 'ґ') { S.bef
 addEventListener('resize', () => redraw());
 addEventListener('beforeunload', (e) => { if (S.busy) { e.preventDefault(); e.returnValue = ''; } });
 
+$('pvqSel').value = LS.get('pvq', '540');
+$('pvqSel').onchange = () => {
+  LS.set('pvq', $('pvqSel').value); stop();
+  for (const c of S.clips) if (c.track) queueProxy(c);
+  if (S.sel) { queueProxy(S.sel, true); resetPreview(S.sel); seek(S.t); }
+};
 for (const k of ['codecSel', 'qualSel']) { $(k).value = LS.get(k, $(k).value); $(k).onchange = () => LS.set(k, $(k).value); }
 $('keepAudio').checked = LS.get('audio', true); $('keepAudio').onchange = () => LS.set('audio', $('keepAudio').checked);
 
