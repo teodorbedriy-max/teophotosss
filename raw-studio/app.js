@@ -51,10 +51,42 @@ async function walk(entry, out) {
   }
 }
 
+// ---------- "only these files" list ----------
+function parseOnly() {
+  const tokens = $('only').value.split(/[\s,;]+/).map(t => t.trim()).filter(Boolean);
+  const names = new Set(), nums = new Set();
+  for (let t of tokens) {
+    t = t.replace(/^.*[\/]/, '').replace(/\.[a-z0-9]{2,4}$/i, '').toUpperCase();
+    if (!t) continue;
+    if (/^\d+$/.test(t)) nums.add(String(+t)); else names.add(t);
+  }
+  return { names, nums, count: names.size + nums.size };
+}
+function matchOnly(only, file) {
+  const base = file.name.replace(/\.[^.]+$/, '').toUpperCase();
+  if (only.names.has(base)) return base;
+  const m = base.match(/(\d+)$/);
+  if (m && only.nums.has(String(+m[1]))) return String(+m[1]);
+  return null;
+}
+$('only').oninput = () => {
+  const o = parseOnly();
+  $('onlyInfo').textContent = o.count ? `У списку: ${o.count}. Конвертуватимуться тільки ці фото.` : '';
+};
+
 function addFiles(files) {
-  const raws = files.filter(f => RAW_EXT.test(f.name) && !f.name.startsWith('._'))
+  let raws = files.filter(f => RAW_EXT.test(f.name) && !f.name.startsWith('._'))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!raws.length) { log('Тут немає RAW-файлів (ARW, CR3, NEF…).'); return; }
+  const only = parseOnly();
+  if (only.count) {
+    const found = new Set();
+    raws = raws.filter(f => { const k = matchOnly(only, f); if (k) found.add(k); return !!k; });
+    const missing = [...only.names].filter(n => !found.has(n)).concat([...only.nums].filter(n => !found.has(n)));
+    $('onlyInfo').textContent = `Зі списку знайдено: ${only.count - missing.length} з ${only.count}.` +
+      (missing.length ? ` Не знайдено серед кинутих RAW: ${missing.slice(0, 30).join(', ')}${missing.length > 30 ? ' …' : ''}` : '');
+    if (!raws.length) { log('Жоден RAW не збігся зі списком назв. Перевір назви.'); return; }
+  }
   for (const f of raws) {
     const key = f.name + ':' + f.size;
     if (seen.has(key)) continue; seen.add(key);

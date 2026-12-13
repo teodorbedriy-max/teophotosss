@@ -45,6 +45,9 @@ main{max-width:1300px;margin:0 auto;padding:18px 20px 80px}
 .t.work .s{border:2px solid var(--acc);border-top-color:transparent;animation:sp .7s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 .warn{background:#3a2a10;border:1px solid #6b4a12;color:#ffd38a;padding:10px 14px;border-radius:10px;margin-bottom:14px;display:none}
+textarea{width:100%;margin-top:10px;font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--text);background:#232328;border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical}
+code{background:#232328;padding:1px 5px;border-radius:4px}
+#onlyInfo{margin-top:6px}
 #log{margin-top:10px;color:var(--err);font-size:13px;white-space:pre-wrap}
 </style>
 </head>
@@ -70,6 +73,12 @@ main{max-width:1300px;margin:0 auto;padding:18px 20px 80px}
       </div>
       <input type="file" id="files" multiple hidden accept=".arw,.ARW,.cr2,.CR2,.cr3,.CR3,.nef,.NEF,.dng,.DNG,.raf,.RAF,.orf,.ORF,.rw2,.RW2">
     </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h2>Тільки ці файли <span class="dim" style="font-weight:400">(необов'язково)</span></h2>
+    <div class="dim">Встав назви або номери фото: через пробіл, кому чи з нового рядка. Наприклад: <code>DSC04123, DSC04150.ARW, 4205</code>. Тоді з усіх RAW, які ти кинеш, у JPEG підуть тільки ці. Порожнє поле = всі файли.</div>
+    <textarea id="only" rows="3" placeholder="DSC04123 DSC04150 DSC04205 …"></textarea>
+    <div class="dim" id="onlyInfo"></div>
   </div>
   <div class="opts">
     <label>Розмір:
