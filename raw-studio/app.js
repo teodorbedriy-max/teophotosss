@@ -7,19 +7,27 @@ const hasDirPicker = 'showDirectoryPicker' in window;
 if (!hasDirPicker) $('nochrome').style.display = 'block';
 
 let outDir = null;            // FileSystemDirectoryHandle
-let queue = [];               // {file, el, name}
+const jobs = [];              // every RAW dropped: {file, el, name, state: ''|'done'|'err'}
+let queue = [];               // jobs of the current run
 let running = false, stopFlag = false;
 let total = 0, done = 0, failed = 0, skipped = 0, t0 = 0;
 const seen = new Set();
 
 // ---------- UI ----------
-$('pick').onclick = async () => {
-  if (!hasDirPicker) { alert('Цей браузер не вміє зберігати в папку. Відкрий сторінку в Google Chrome.'); return; }
+async function pickFolder() {
+  if (!hasDirPicker) { alert('Цей браузер не вміє зберігати в папку. Відкрий сторінку в Google Chrome.'); return false; }
   try {
     outDir = await window.showDirectoryPicker({ id: 'rawstudio-out', mode: 'readwrite', startIn: 'pictures' });
     $('folder').textContent = '✓ ' + outDir.name; $('folder').classList.add('ok');
-    if (queue.length && !running) run();
-  } catch (e) { /* cancelled */ }
+    refresh();
+    return true;
+  } catch (e) { return false; }
+}
+$('pick').onclick = pickFolder;
+$('go').onclick = async () => {
+  if (running) return;
+  if (!outDir && hasDirPicker && !window.__capture) { if (!(await pickFolder())) return; }
+  start();
 };
 const drop = $('drop');
 drop.onclick = () => $('files').click();
@@ -30,14 +38,20 @@ drop.ondrop = async e => {
   e.preventDefault(); drop.classList.remove('over');
   const items = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
   const files = [];
+  log('Читаю файли…');
   if (items.length) { for (const it of items) await walk(it, files); }
   else files.push(...e.dataTransfer.files);
+  log('');
   addFiles(files);
 };
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => e.preventDefault());
 $('stop').onclick = () => { stopFlag = true; };
-$('open').onclick = () => $('files').click();
+$('clear').onclick = () => {
+  if (running) return;
+  jobs.length = 0; seen.clear(); $('grid').textContent = ''; total = done = failed = skipped = 0;
+  $('bar').style.display = 'none'; log(''); refresh();
+};
 
 async function walk(entry, out) {
   if (entry.isFile) { out.push(await new Promise((res, rej) => entry.file(res, rej))); return; }
@@ -58,49 +72,77 @@ function parseOnly() {
   for (let t of tokens) {
     t = t.replace(/^.*[\/]/, '').replace(/\.[a-z0-9]{2,4}$/i, '').toUpperCase();
     if (!t) continue;
-    if (/^\d+$/.test(t)) nums.add(String(+t)); else names.add(t);
+    if (/^\d+$/.test(t)) nums.add(String(+t));
+    else { names.add(t); const m = t.match(/(\d{3,})$/); if (m) nums.add(String(+m[1])); }   // DSC04123 also matches _DSC4123
   }
-  return { names, nums, count: names.size + nums.size };
+  return { names, nums, count: tokens.length };
 }
 function matchOnly(only, file) {
   const base = file.name.replace(/\.[^.]+$/, '').toUpperCase();
-  if (only.names.has(base)) return base;
+  if (only.names.has(base)) return true;
   const m = base.match(/(\d+)$/);
-  if (m && only.nums.has(String(+m[1]))) return String(+m[1]);
-  return null;
+  return !!(m && only.nums.has(String(+m[1])));
 }
-$('only').oninput = () => {
-  const o = parseOnly();
-  $('onlyInfo').textContent = o.count ? `У списку: ${o.count}. Конвертуватимуться тільки ці фото.` : '';
-};
+let refreshTimer = 0;
+$('only').oninput = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 150); };
 
 function addFiles(files) {
-  let raws = files.filter(f => RAW_EXT.test(f.name) && !f.name.startsWith('._'))
+  const raws = files.filter(f => RAW_EXT.test(f.name) && !f.name.startsWith('._'))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!raws.length) { log('Тут немає RAW-файлів (ARW, CR3, NEF…).'); return; }
-  const only = parseOnly();
-  if (only.count) {
-    const found = new Set();
-    raws = raws.filter(f => { const k = matchOnly(only, f); if (k) found.add(k); return !!k; });
-    const missing = [...only.names].filter(n => !found.has(n)).concat([...only.nums].filter(n => !found.has(n)));
-    $('onlyInfo').textContent = `Зі списку знайдено: ${only.count - missing.length} з ${only.count}.` +
-      (missing.length ? ` Не знайдено серед кинутих RAW: ${missing.slice(0, 30).join(', ')}${missing.length > 30 ? ' …' : ''}` : '');
-    if (!raws.length) { log('Жоден RAW не збігся зі списком назв. Перевір назви.'); return; }
-  }
+  const frag = document.createDocumentFragment();
   for (const f of raws) {
     const key = f.name + ':' + f.size;
     if (seen.has(key)) continue; seen.add(key);
     const el = document.createElement('div'); el.className = 't';
     el.innerHTML = '<img alt=""><span class="n"></span><span class="s"></span>';
     el.querySelector('.n').textContent = f.name;
-    $('grid').append(el);
-    queue.push({ file: f, el, name: f.name.replace(/\.[^.]+$/, '') + '.jpg' });
-    total++;
+    frag.append(el);
+    jobs.push({ file: f, el, name: f.name.replace(/\.[^.]+$/, '') + '.jpg', state: '' });
   }
+  $('grid').append(frag);
+  refresh();
+}
+
+// Which dropped RAWs are selected by the list (all of them when the list is empty).
+function selected() {
+  const only = parseOnly();
+  return { only, list: only.count ? jobs.filter(j => matchOnly(only, j.file)) : jobs.slice() };
+}
+
+function refresh() {
+  const { only, list } = selected();
+  const sel = new Set(list);
+  for (const j of jobs) j.el.style.display = sel.has(j) ? '' : 'none';
+  const todo = list.filter(j => j.state !== 'done').length;
+  let info = '';
+  if (only.count) {
+    info = `У списку ${only.count} назв. ` + (jobs.length ? `Серед ${jobs.length} кинутих RAW знайдено: ${list.length}.` : 'Тепер кинь RAW.');
+    if (jobs.length && list.length < only.count) {
+      const have = new Set();
+      for (const j of list) { const b = j.file.name.replace(/\.[^.]+$/, '').toUpperCase(); have.add(b); const m = b.match(/(\d+)$/); if (m) have.add(String(+m[1])); }
+      const miss = $('only').value.split(/[\s,;]+/).map(t => t.trim()).filter(Boolean).filter(t => {
+        const u = t.replace(/^.*[\/]/, '').replace(/\.[a-z0-9]{2,4}$/i, '').toUpperCase(); const m = u.match(/(\d+)$/);
+        return !have.has(u) && !(m && have.has(String(+m[1])));
+      });
+      if (miss.length) info += ` Не знайдено: ${miss.slice(0, 25).join(', ')}${miss.length > 25 ? ' …' : ''}`;
+    }
+  }
+  $('onlyInfo').textContent = info;
+  $('picked').textContent = jobs.length ? `Кинуто RAW: ${jobs.length}` + (only.count ? ` · вибрано за списком: ${list.length}` : '') : '';
+  const go = $('go');
+  go.disabled = running || !todo;
+  go.textContent = running ? 'Конвертую…' : todo ? `▶ Почати: ${todo} фото → JPEG у папку` : (jobs.length ? 'Усе вибране вже готово ✓' : '▶ Почати');
+}
+
+function start() {
+  const { list } = selected();
+  queue = list.filter(j => j.state !== 'done');
+  if (!queue.length) return;
+  total = queue.length; done = failed = skipped = 0;
+  for (const j of queue) { j.state = ''; j.el.classList.remove('err', 'done'); }
   $('bar').style.display = 'block';
-  updateStats();
-  if (!outDir && hasDirPicker && !window.__capture) { log('Тепер натисни «📁 Обрати папку для JPEG», і конвертація почнеться.'); $('pick').focus(); return; }
-  if (!running) run();
+  run();
 }
 
 function log(msg) { $('log').textContent = msg; }
@@ -112,15 +154,15 @@ function updateStats() {
     const rate = done / el, left = total - done - skipped - failed;
     $('speed').textContent = `${rate.toFixed(1)} фото/с · залишилось ~${fmt(left / rate)}` + (failed ? ` · помилок: ${failed}` : '');
   } else if (!running && done + skipped + failed === total && total) {
-    $('speed').textContent = `Готово за ${fmt(el)}` + (skipped ? ` · пропущено (вже були): ${skipped}` : '') + (failed ? ` · помилок: ${failed}` : '');
+    $('speed').textContent = `Готово за ${fmt(el)}` + (skipped ? ` · пропущено (вже були): ${skipped}` : '') + (failed ? ` · помилок: ${failed}` : '') + (outDir ? ` · папка «${outDir.name}»` : '');
   }
 }
 const fmt = s => s < 60 ? Math.round(s) + ' с' : Math.floor(s / 60) + ' хв ' + Math.round(s % 60) + ' с';
 
 // ---------- runner ----------
 async function run() {
-  running = true; stopFlag = false; t0 = performance.now(); log('');
-  $('fill').classList.remove('done'); $('open').hidden = true; $('stop').hidden = false;
+  running = true; stopFlag = false; t0 = performance.now(); log(''); refresh();
+  $('fill').classList.remove('done'); $('stop').hidden = false;
   const workers = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4)));
   const next = () => queue.shift();
   await Promise.all(Array.from({ length: workers }, async () => {
@@ -129,10 +171,10 @@ async function run() {
       job.el.classList.add('work');
       try {
         const r = await convert(job);
-        if (r === 'skip') { skipped++; job.el.classList.add('done'); } else done++;
-        job.el.classList.add('done');
+        if (r === 'skip') skipped++; else done++;
+        job.state = 'done'; job.el.classList.add('done');
       } catch (e) {
-        failed++; job.el.classList.add('err'); job.el.title = String(e && e.message || e);
+        failed++; job.state = 'err'; job.el.classList.add('err'); job.el.title = String(e && e.message || e);
         console.error(job.file.name, e);
         log(`Не вдалося: ${job.file.name} (${e && e.message || e})`);
       }
@@ -142,9 +184,9 @@ async function run() {
   }));
   running = false;
   if (!queue.length) $('fill').classList.add('done');
-  $('stop').hidden = true; $('open').hidden = false;
-  updateStats();
-  if (stopFlag && queue.length) log(`Зупинено. Ще ${queue.length} фото в черзі: кинь їх знову або натисни «Ще RAW».`);
+  $('stop').hidden = true;
+  updateStats(); refresh();
+  if (stopFlag && queue.length) log(`Зупинено. Залишилось ${queue.length} фото: натисни «Почати», щоб продовжити.`);
 }
 
 async function exists(name) {

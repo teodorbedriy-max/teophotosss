@@ -48,6 +48,8 @@ main{max-width:1300px;margin:0 auto;padding:18px 20px 80px}
 textarea{width:100%;margin-top:10px;font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--text);background:#232328;border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical}
 code{background:#232328;padding:1px 5px;border-radius:4px}
 #onlyInfo{margin-top:6px}
+.gobar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px}
+button.big{font-size:17px;padding:14px 22px;border-radius:10px}
 #log{margin-top:10px;color:var(--err);font-size:13px;white-space:pre-wrap}
 </style>
 </head>
@@ -76,7 +78,7 @@ code{background:#232328;padding:1px 5px;border-radius:4px}
   </div>
   <div class="card" style="margin-top:14px">
     <h2>Тільки ці файли <span class="dim" style="font-weight:400">(необов'язково)</span></h2>
-    <div class="dim">Встав назви або номери фото: через пробіл, кому чи з нового рядка. Наприклад: <code>DSC04123, DSC04150.ARW, 4205</code>. Тоді з усіх RAW, які ти кинеш, у JPEG підуть тільки ці. Порожнє поле = всі файли.</div>
+    <div class="dim">Встав назви або номери фото: через пробіл, кому чи з нового рядка. Наприклад: <code>DSC04123, DSC04150.ARW, 4205</code>. Можна вставити до або після того, як кинув RAW. У JPEG підуть тільки ці. Порожнє поле = всі файли.</div>
     <textarea id="only" rows="3" placeholder="DSC04123 DSC04150 DSC04205 …"></textarea>
     <div class="dim" id="onlyInfo"></div>
   </div>
@@ -92,10 +94,15 @@ code{background:#232328;padding:1px 5px;border-radius:4px}
       <select id="q"><option value="0.92">92%</option><option value="0.85">85%</option><option value="0.95">95%</option></select></label>
     <span class="dim" id="hint">Якщо JPEG з такою назвою вже є в папці, фото пропускається.</span>
   </div>
+  <div class="gobar">
+    <button class="primary big" id="go" disabled>▶ Почати</button>
+    <span class="dim" id="picked"></span>
+    <button id="clear">Очистити список RAW</button>
+  </div>
   <div id="bar">
     <div class="track"><div class="fill" id="fill"></div></div>
     <div class="stat"><span><b id="cnt">0 / 0</b> готово</span><span class="dim" id="speed"></span></div>
-    <div style="margin-top:8px;display:flex;gap:8px"><button id="stop">Зупинити</button><button id="open" hidden>Ще RAW</button></div>
+    <div style="margin-top:8px;display:flex;gap:8px"><button id="stop" hidden>Зупинити</button></div>
   </div>
   <div id="log"></div>
   <div id="grid"></div>
