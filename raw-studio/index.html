@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAW Studio · RAW → JPEG</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#0e0e0f;--panel:#17171a;--line:#2a2a2f;--text:#ececec;--dim:#8d8d96;--acc:#ff4f1a;--ok:#3ecf8e;--err:#ff5a4e}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+button,select{font:inherit;color:var(--text);background:#232328;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:#55555e}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font-weight:800;font-size:18px;letter-spacing:.02em}.logo span{color:var(--acc)}
+header .sub{color:var(--dim)}
+main{max-width:1300px;margin:0 auto;padding:18px 20px 80px}
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:800px){.steps{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{margin:0 0 8px;font-size:15px}.card h2 b{color:var(--acc)}
+.dim{color:var(--dim)}
+.folder{margin-top:8px;font-weight:600;word-break:break-all}.folder.ok{color:var(--ok)}
+#drop{display:grid;place-items:center;text-align:center;min-height:150px;border:2px dashed #3a3a42;border-radius:12px;cursor:pointer;transition:.15s}
+#drop.over{border-color:var(--acc);background:rgba(255,79,26,.07)}
+#drop .big{font-size:18px;font-weight:700}
+.opts{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.opts label{display:flex;gap:8px;align-items:center}
+#bar{margin-top:16px;display:none}
+.track{height:10px;background:#232328;border-radius:99px;overflow:hidden}
+.fill{height:100%;width:0;background:var(--acc);transition:width .2s}
+.fill.done{background:var(--ok)}
+.stat{display:flex;justify-content:space-between;gap:10px;margin-top:6px;flex-wrap:wrap}
+.stat b{font-size:16px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:18px}
+.t{position:relative;aspect-ratio:3/2;background:#1d1d21;border-radius:6px;overflow:hidden}
+.t img{width:100%;height:100%;object-fit:cover;display:block;opacity:.55;transition:opacity .2s}
+.t.done img{opacity:1}
+.t .n{position:absolute;left:4px;bottom:4px;font-size:10px;background:rgba(0,0,0,.6);padding:1px 5px;border-radius:4px}
+.t .s{position:absolute;right:4px;top:4px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700}
+.t.done .s{background:var(--ok);color:#000}.t.done .s::after{content:"✓"}
+.t.err .s{background:var(--err);color:#fff}.t.err .s::after{content:"!"}
+.t.work .s{border:2px solid var(--acc);border-top-color:transparent;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.warn{background:#3a2a10;border:1px solid #6b4a12;color:#ffd38a;padding:10px 14px;border-radius:10px;margin-bottom:14px;display:none}
+#log{margin-top:10px;color:var(--err);font-size:13px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">RAW <span>Studio</span></div>
+  <div class="sub">RAW → JPEG прямо на твоєму Mac. Нічого не завантажується в інтернет.</div>
+</header>
+<main>
+  <div class="warn" id="nochrome">Відкрий цю сторінку в <b>Google Chrome</b>: тільки він уміє зберігати файли одразу в папку. В іншому браузері кожне фото буде завантажуватись окремо.</div>
+  <div class="steps">
+    <div class="card">
+      <h2><b>1.</b> Куди зберегти JPEG</h2>
+      <div class="dim">Обери або створи папку (наприклад, «Carrera JPEG»). Chrome спитає дозвіл: натисни «Дозволити».</div>
+      <div style="margin-top:10px"><button class="primary" id="pick">📁 Обрати папку для JPEG</button></div>
+      <div class="folder" id="folder">Папку ще не обрано</div>
+    </div>
+    <div class="card">
+      <h2><b>2.</b> Кинь RAW сюди</h2>
+      <div id="drop">
+        <div><div class="big">Перетягни RAW-файли або цілу папку</div>
+        <div class="dim">або натисни тут, щоб вибрати · ARW, CR3, CR2, NEF, DNG, RAF</div></div>
+      </div>
+      <input type="file" id="files" multiple hidden accept=".arw,.ARW,.cr2,.CR2,.cr3,.CR3,.nef,.NEF,.dng,.DNG,.raf,.RAF,.orf,.ORF,.rw2,.RW2">
+    </div>
+  </div>
+  <div class="opts">
+    <label>Розмір:
+      <select id="size">
+        <option value="0">Повний (як з камери, найшвидше)</option>
+        <option value="4000">Довга сторона 4000 px</option>
+        <option value="3000">Довга сторона 3000 px</option>
+        <option value="2048">Довга сторона 2048 px</option>
+      </select></label>
+    <label>Якість:
+      <select id="q"><option value="0.92">92%</option><option value="0.85">85%</option><option value="0.95">95%</option></select></label>
+    <span class="dim" id="hint">Якщо JPEG з такою назвою вже є в папці, фото пропускається.</span>
+  </div>
+  <div id="bar">
+    <div class="track"><div class="fill" id="fill"></div></div>
+    <div class="stat"><span><b id="cnt">0 / 0</b> готово</span><span class="dim" id="speed"></span></div>
+    <div style="margin-top:8px;display:flex;gap:8px"><button id="stop">Зупинити</button><button id="open" hidden>Ще RAW</button></div>
+  </div>
+  <div id="log"></div>
+  <div id="grid"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
